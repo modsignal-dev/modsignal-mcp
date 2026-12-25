@@ -370,13 +370,15 @@ export async function executeTool(name, args = {}, env = process.env) {
     }
 
     case "modsignal_account_status": {
-      const { data } = await callModSignalApi("GET", "/v1/account/me", undefined, env);
-      const retention =
-        data?.key?.data_retention_mode ?? data?.user?.data_retention_mode ?? data?.data_retention_mode ?? "standard_30d";
+      const { data } = await callModSignalApi("GET", "/v1/me", undefined, env);
+      const retention = data?.data_retention_mode ?? "standard_30d_anonymized";
       return {
-        plan: data?.user?.plan ?? data?.plan ?? "free",
-        credits_remaining: data?.key?.credits_remaining ?? data?.user?.credits_remaining ?? data?.credits_remaining ?? 0,
-        rate_limit_rpm: data?.key?.rate_limit_rpm ?? null,
+        key_id: data?.key_id ?? null,
+        key_prefix: data?.key_prefix ?? null,
+        plan: data?.plan ?? "free",
+        credits_remaining: data?.credits_remaining ?? 0,
+        credits_used: data?.credits_used ?? 0,
+        rate_limit_per_min: data?.rate_limit_per_min ?? null,
         data_retention_mode: retention,
         zero_retention_enabled: retention === "zero_content_retention",
       };

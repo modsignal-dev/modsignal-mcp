@@ -59,12 +59,17 @@ function startMockApi() {
       } else if (req.url === "/v1/warmup") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ status: "warm", results: { "safety-fast": { model: "safety-fast", ready: true } } }));
-      } else if (req.url === "/v1/account/me") {
+      } else if (req.url === "/v1/me") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
-            user: { plan: "starter" },
-            key: { credits_remaining: 20000, rate_limit_rpm: 120, data_retention_mode: "zero_content_retention" },
+            key_id: "key_test",
+            key_prefix: "ms_live_test...",
+            plan: "starter",
+            credits_remaining: 20000,
+            credits_used: 12,
+            rate_limit_per_min: 120,
+            data_retention_mode: "zero_content_retention",
           })
         );
       } else {
