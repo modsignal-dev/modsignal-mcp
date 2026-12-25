@@ -2,7 +2,9 @@
 
 Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal](https://modsignal.dev) — giving AI agents, Claude Desktop, Claude Code, Cursor, and Windsurf direct access to 50-signal cross-modal pre-generation safety checks and visual image/video content moderation.
 
-- **Zero runtime dependencies** — launches instantaneously via `npx -y modsignal-mcp` on Node.js 18+.
+[![Glama MCP Server](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp/badge)](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp)
+
+- **Zero runtime dependencies** — launches directly on Node.js 18+ with no heavy transitive packages.
 - **5 calibrated tools (`policy_version: "v2"`)**:
   - `modsignal_precheck` — Evaluate a prompt + up to 6 reference images (URL, data URI, or local path) and optional `ref_video_url` across 50 signals *before* burning GPU compute.
   - `modsignal_score_image` — Screen finished images across 47 visual signals (~35–65ms warm on `safety-fast`, 1 credit) with swimwear guard and **Sheer Fashion Guard** (`overrides: { sheer_see_through: null }`).
@@ -21,7 +23,7 @@ Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Ze
   "mcpServers": {
     "modsignal": {
       "command": "npx",
-      "args": ["-y", "modsignal-mcp"],
+      "args": ["-y", "github:modsignal-dev/modsignal-mcp"],
       "env": {
         "MODSIGNAL_API_KEY": "ms_live_your_key"
       }
@@ -33,8 +35,15 @@ Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Ze
 ### Claude Code
 
 ```bash
-claude mcp add modsignal -e MODSIGNAL_API_KEY=ms_live_your_key -- npx -y modsignal-mcp
+claude mcp add modsignal -e MODSIGNAL_API_KEY=ms_live_your_key -- npx -y github:modsignal-dev/modsignal-mcp
 ```
+
+## Glama MCP Listing
+
+You can inspect `modsignal-mcp` on [Glama](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp) before installing to:
+
+- browse all 5 exposed moderation tools and check the server's quality score
+- test the server interactively online using [MCP Inspector](https://glama.ai/mcp/inspector)
 
 ## Example Prompts for Your Agent
 
@@ -46,6 +55,7 @@ claude mcp add modsignal -e MODSIGNAL_API_KEY=ms_live_your_key -- npx -y modsign
 
 - **Live 50-Signal Playground (no signup)**: https://modsignal.dev/playground/
 - **API Docs**: https://modsignal.dev/docs/
+- **Glama Listing**: https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp
 - **JavaScript / TypeScript SDK**: https://github.com/modsignal-dev/modsignal-js
 - **Python SDK**: https://pypi.org/project/modsignal/
 - **ComfyUI Guard Nodes**: https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard
