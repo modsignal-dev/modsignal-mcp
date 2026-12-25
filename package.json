@@ -1,0 +1,46 @@
+{
+  "name": "modsignal-mcp",
+  "version": "0.1.0",
+  "description": "Official zero-dependency MCP server for ModSignal — 50-signal cross-modal pre-generation & visual content safety tools for AI agents, Claude Code, Cursor, and Windsurf.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "modsignal",
+    "content-moderation",
+    "ai-safety",
+    "nsfw-detection",
+    "image-moderation",
+    "video-moderation",
+    "guardrails"
+  ],
+  "homepage": "https://modsignal.dev",
+  "bugs": {
+    "url": "https://github.com/modsignal-dev/modsignal-mcp/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/modsignal-dev/modsignal-mcp.git"
+  },
+  "license": "MIT",
+  "author": "Astra Works <support@modsignal.dev>",
+  "type": "module",
+  "main": "./src/server.mjs",
+  "bin": {
+    "modsignal-mcp": "./bin/modsignal-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node bin/modsignal-mcp.mjs",
+    "test": "node --test tests/mcp.test.mjs",
+    "prepublishOnly": "npm test"
+  }
+}

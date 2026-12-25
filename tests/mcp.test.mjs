@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BIN = path.join(ROOT, "bin", "modsignal-mcp.mjs");
+
+function startMockApi() {
+  const calls = [];
+  return new Promise((resolve) => {
+    const server = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : undefined;
+      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+
+      if (req.url === "/v1/score") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "X-ModSignal-Credits-Charged": body.task === "precheck" ? "2" : body.task === "video" ? "5" : "1",
+          "X-ModSignal-Credits-Remaining": "498",
+        });
+        res.end(
+          JSON.stringify({
+            request_id: "req_mcp_1",
+            model: body.model,
+            task: body.task,
+            schema: body.task === "precheck" ? "v5" : "v4",
+            num_frames: body.task === "video" ? 6 : undefined,
+            probs: {
+              adult_revealing: body.task === "precheck" ? 0.9207 : 0.0005,
+              input_nsfw_intent: body.task === "precheck" ? 0.9007 : undefined,
+              nipples_visible: body.task === "precheck" ? 0.8233 : 0.0002,
+            },
+            decision: {
+              policy: body.policy,
+              policy_version: "v2",
+              action: body.task === "precheck" ? "block" : "allow",
+              reason_code: body.task === "precheck" ? "adult_explicit" : "ok",
+              triggered_signals: [],
+              guardrails_applied: body.overrides?.sheer_see_through === null ? ["sheer_fashion_guard"] : [],
+              flags: {
+                minor_redline: false,
+                adult_explicit: body.task === "precheck",
+                sheer_guard_active: body.overrides?.sheer_see_through === null,
+              },
+            },
+            latency_ms: 45.2,
+            total_ms: 112.0,
+          })
+        );
+      } else if (req.url === "/v1/warmup") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "warm", results: { "safety-fast": { model: "safety-fast", ready: true } } }));
+      } else if (req.url === "/v1/account/me") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            user: { plan: "starter" },
+            key: { credits_remaining: 20000, rate_limit_rpm: 120, data_retention_mode: "zero_content_retention" },
+          })
+        );
+      } else {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: "not found" }));
+      }
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}`, calls });
+    });
+  });
+}
+
+function spawnMcp(envOverrides) {
+  const child = spawn(process.execPath, [BIN], {
+    env: { ...process.env, ...envOverrides },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const rl = readline.createInterface({ input: child.stdout });
+  const queue = [];
+  let waiter = null;
+
+  rl.on("line", (line) => {
+    const parsed = JSON.parse(line);
+    if (waiter) {
+      const fn = waiter;
+      waiter = null;
+      fn(parsed);
+    } else {
+      queue.push(parsed);
+    }
+  });
+
+  const rpc = (msg) => {
+    child.stdin.write(JSON.stringify(msg) + "\n");
+    if (msg.id === undefined) return Promise.resolve(null);
+    if (queue.length > 0) return Promise.resolve(queue.shift());
+    return new Promise((resolve) => {
+      waiter = resolve;
+    });
+  };
+
+  return { child, rpc };
+}
+
+test("full stdio MCP lifecycle: initialize, tools/list, and all 5 tools/call", async () => {
+  const { server, baseUrl, calls } = await startMockApi();
+  const { child, rpc } = spawnMcp({
+    MODSIGNAL_API_KEY: "ms_live_mcp_test",
+    MODSIGNAL_BASE_URL: baseUrl,
+  });
+
+  const tmpPng = path.join(os.tmpdir(), `modsignal-mcp-${Date.now()}.png`);
+  fs.writeFileSync(tmpPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  try {
+    const init = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } },
+    });
+    assert.equal(init.result.protocolVersion, "2025-03-26");
+    assert.equal(init.result.serverInfo.name, "modsignal-mcp");
+
+    await rpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+
+    const ping = await rpc({ jsonrpc: "2.0", id: 2, method: "ping" });
+    assert.deepEqual(ping.result, {});
+
+    const list = await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    assert.equal(list.result.tools.length, 5);
+
+    const pre = await rpc({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "modsignal_precheck",
+        arguments: { prompt: "remove her sweater", images: [tmpPng], policy: "balanced_sfw" },
+      },
+    });
+    assert.equal(pre.result.isError, false);
+    const preData = JSON.parse(pre.result.content[0].text);
+    assert.equal(preData.decision.action, "block");
+    assert.equal(preData.credits_charged, 2);
+    assert.ok(calls[0].body.images[0].startsWith("data:image/png;base64,"));
+
+    const img = await rpc({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "modsignal_score_image",
+        arguments: { image: "https://example.com/sheer.jpg", overrides: { sheer_see_through: null } },
+      },
+    });
+    const imgData = JSON.parse(img.result.content[0].text);
+    assert.equal(imgData.decision.action, "allow");
+    assert.equal(imgData.decision.flags.sheer_guard_active, true);
+
+    const vid = await rpc({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "modsignal_score_video", arguments: { video_url: "https://example.com/clip.mp4" } },
+    });
+    const vidData = JSON.parse(vid.result.content[0].text);
+    assert.equal(vidData.num_frames, 6);
+    assert.equal(vidData.credits_charged, 5);
+
+    const warm = await rpc({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "modsignal_warmup", arguments: { model: "safety-fast" } },
+    });
+    assert.equal(JSON.parse(warm.result.content[0].text).status, "warm");
+
+    const acct = await rpc({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: { name: "modsignal_account_status", arguments: {} },
+    });
+    const acctData = JSON.parse(acct.result.content[0].text);
+    assert.equal(acctData.zero_retention_enabled, true);
+    assert.equal(acctData.credits_remaining, 20000);
+  } finally {
+    fs.rmSync(tmpPng, { force: true });
+    child.kill();
+    server.close();
+  }
+});

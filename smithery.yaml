@@ -1,0 +1,24 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required:
+      - modsignalApiKey
+    properties:
+      modsignalApiKey:
+        type: string
+        title: ModSignal API Key
+        description: API key from https://modsignal.dev/dashboard/ (500 free sandbox credits)
+      modsignalBaseUrl:
+        type: string
+        title: Base URL (Optional)
+        default: https://api.modsignal.dev
+  commandFunction: |-
+    (config) => ({
+      command: "npx",
+      args: ["-y", "modsignal-mcp"],
+      env: {
+        MODSIGNAL_API_KEY: config.modsignalApiKey,
+        ...(config.modsignalBaseUrl ? { MODSIGNAL_BASE_URL: config.modsignalBaseUrl } : {}),
+      },
+    })

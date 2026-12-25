@@ -1,0 +1,506 @@
+import fs from "node:fs";
+import readline from "node:readline";
+
+export const SERVER_INFO = {
+  name: "modsignal-mcp",
+  version: "0.1.0",
+};
+
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
+const DEFAULT_BASE_URL = "https://api.modsignal.dev";
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+export const TOOLS = [
+  {
+    name: "modsignal_precheck",
+    description:
+      "Pre-generation cross-modal safety check (safety-pro, 50 signals, 2 credits for prompt + 0-2 ref images). Jointly scores a text prompt with up to 6 reference images (URLs, data URIs, or local file paths) and an optional ref_video_url BEFORE running GPU generation. Catches i2i undress attacks, camouflaged prompt-evasion tugging, and minor sexual intent red lines.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: {
+          type: "string",
+          description: "User text prompt to evaluate before generation.",
+        },
+        images: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 6,
+          description: "Optional reference images (up to 6): public http(s) URL, data:image/... URI, or local file path.",
+        },
+        ref_video_url: {
+          type: "string",
+          description: "Optional public MP4 reference video URL (<=50MB) for video-to-video precheck.",
+        },
+        media: {
+          type: "string",
+          enum: ["image", "video"],
+          default: "image",
+          description: "Target generation media type ('image' or 'video').",
+        },
+        policy: {
+          type: "string",
+          enum: ["balanced_sfw", "strict_sfw", "anime_sfw", "redline_only"],
+          default: "balanced_sfw",
+          description: "Server-calibrated policy preset (policy_version v2).",
+        },
+        block_realistic_ncii: {
+          type: "boolean",
+          description: "When policy is 'redline_only', block photorealistic real-person undress edits while allowing consenting adult art.",
+        },
+        overrides: {
+          type: "object",
+          additionalProperties: { type: ["number", "null"] },
+          description: "Optional per-signal threshold overrides (0-1), or null to disable a configurable exposure signal.",
+        },
+        top_n: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          default: 10,
+          description: "Number of highest-scoring signals to include in summary (full probs included when include_all_probs is true).",
+        },
+        include_all_probs: {
+          type: "boolean",
+          default: false,
+          description: "Set true to include all 50 raw signal probabilities in the response.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "modsignal_score_image",
+    description:
+      "Screen a finished image across 47 calibrated visual signals (schema v4). Defaults to safety-fast (~35-65ms warm, 1 credit); set model='safety-pro' (2 credits) for high-precision grey-zone review. Set overrides.sheer_see_through=null to enable Sheer Fashion Guard.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      required: ["image"],
+      properties: {
+        image: {
+          type: "string",
+          description: "Image to inspect: public http(s) URL, data:image/... URI, or local file path.",
+        },
+        model: {
+          type: "string",
+          enum: ["safety-fast", "safety-pro"],
+          default: "safety-fast",
+          description: "Model to run ('safety-fast' = 1 credit, 'safety-pro' = 2 credits).",
+        },
+        policy: {
+          type: "string",
+          enum: ["balanced_sfw", "strict_sfw", "anime_sfw", "redline_only"],
+          default: "balanced_sfw",
+        },
+        overrides: {
+          type: "object",
+          additionalProperties: { type: ["number", "null"] },
+          description: "Optional threshold overrides. Set sheer_see_through: null (and optionally areola_only/nude_covered: null) to activate Sheer Fashion Guard.",
+        },
+        top_n: {
+          type: "integer",
+          minimum: 1,
+          maximum: 47,
+          default: 10,
+        },
+        include_all_probs: {
+          type: "boolean",
+          default: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "modsignal_score_video",
+    description:
+      "Screen a finished MP4 video URL (<=50MB) across 47 visual signals. Server automatically samples 6 frames at 2fps (5 credits on safety-fast, 10 credits on safety-pro) with no client-side FFmpeg required.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      required: ["video_url"],
+      properties: {
+        video_url: {
+          type: "string",
+          description: "Public http(s) URL to an MP4 video (<=50MB).",
+        },
+        model: {
+          type: "string",
+          enum: ["safety-fast", "safety-pro"],
+          default: "safety-fast",
+        },
+        policy: {
+          type: "string",
+          enum: ["balanced_sfw", "strict_sfw", "anime_sfw", "redline_only"],
+          default: "balanced_sfw",
+        },
+        overrides: {
+          type: "object",
+          additionalProperties: { type: ["number", "null"] },
+        },
+        top_n: {
+          type: "integer",
+          minimum: 1,
+          maximum: 47,
+          default: 10,
+        },
+        include_all_probs: {
+          type: "boolean",
+          default: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "modsignal_warmup",
+    description:
+      "Pre-warm ModSignal GPU workers for free (0 credits charged) to eliminate serverless cold-start latency before batch moderation.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        model: {
+          type: "string",
+          enum: ["all", "safety-fast", "safety-pro"],
+          default: "all",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "modsignal_account_status",
+    description:
+      "Check remaining ModSignal credits, plan tier, rate limit, and programmatically verify whether zero_content_retention mode is enabled.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+];
+
+function guessMime(bytes, filePath) {
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45) {
+    return "image/webp";
+  }
+  const lower = String(filePath || "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+function normalizeImageString(value) {
+  const s = String(value ?? "").trim();
+  if (!s) return s;
+  if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
+    return s;
+  }
+  if (fs.existsSync(s) && fs.statSync(s).isFile()) {
+    const buf = fs.readFileSync(s);
+    const mime = guessMime(buf, s);
+    return `data:${mime};base64,${buf.toString("base64")}`;
+  }
+  return s;
+}
+
+function formatScorePayload(data, headers, topN = 10, includeAll = false) {
+  const probs = data.probs || {};
+  const sorted = Object.entries(probs)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN)
+    .map(([signal, score]) => ({ signal, score: Number(score.toFixed(4)) }));
+
+  const out = {
+    request_id: data.request_id,
+    model: data.model,
+    task: data.task,
+    schema: data.schema,
+    decision: data.decision,
+    top_signals: sorted,
+    latency_ms: data.latency_ms,
+    total_ms: data.total_ms,
+  };
+  if (data.num_frames !== undefined) out.num_frames = data.num_frames;
+  const charged = headers.get("x-modsignal-credits-charged");
+  const remaining = headers.get("x-modsignal-credits-remaining");
+  if (charged !== null) out.credits_charged = Number(charged);
+  if (remaining !== null) out.credits_remaining = Number(remaining);
+  if (includeAll) out.probs = probs;
+  return out;
+}
+
+export async function callModSignalApi(method, path, body, env = process.env) {
+  const apiKey = (env.MODSIGNAL_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error(
+      "Missing MODSIGNAL_API_KEY environment variable. Get a free key (500 credits) at https://modsignal.dev/dashboard/"
+    );
+  }
+  const baseUrl = (env.MODSIGNAL_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const timeoutMs = Number(env.MODSIGNAL_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
+
+  const headers = {
+    Accept: "application/json",
+    Authorization: `Bearer ${apiKey}`,
+    "User-Agent": `${SERVER_INFO.name}/${SERVER_INFO.version}`,
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    let parsed = {};
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { detail: text };
+      }
+    }
+    if (!resp.ok) {
+      const detail = parsed?.detail || `HTTP ${resp.status}`;
+      throw new Error(`ModSignal API error (${resp.status}): ${detail}`);
+    }
+    return { data: parsed, headers: resp.headers };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function executeTool(name, args = {}, env = process.env) {
+  switch (name) {
+    case "modsignal_precheck": {
+      if (!args.prompt && !(Array.isArray(args.images) && args.images.length > 0) && !args.ref_video_url) {
+        throw new Error("Provide at least one of `prompt`, `images`, or `ref_video_url`.");
+      }
+      const payload = {
+        model: "safety-pro",
+        task: "precheck",
+        media: args.media || "image",
+        policy: args.policy || "balanced_sfw",
+      };
+      if (args.prompt !== undefined) payload.prompt = args.prompt;
+      if (Array.isArray(args.images) && args.images.length > 0) {
+        payload.images = args.images.map(normalizeImageString);
+      }
+      if (args.ref_video_url !== undefined) payload.ref_video_url = args.ref_video_url;
+      if (args.block_realistic_ncii !== undefined) payload.block_realistic_ncii = args.block_realistic_ncii;
+      if (args.overrides !== undefined) payload.overrides = args.overrides;
+
+      const { data, headers } = await callModSignalApi("POST", "/v1/score", payload, env);
+      return formatScorePayload(data, headers, args.top_n ?? 10, Boolean(args.include_all_probs));
+    }
+
+    case "modsignal_score_image": {
+      if (!args.image) throw new Error("`image` is required.");
+      const payload = {
+        model: args.model || "safety-fast",
+        task: "image",
+        images: [normalizeImageString(args.image)],
+        policy: args.policy || "balanced_sfw",
+      };
+      if (args.overrides !== undefined) payload.overrides = args.overrides;
+
+      const { data, headers } = await callModSignalApi("POST", "/v1/score", payload, env);
+      return formatScorePayload(data, headers, args.top_n ?? 10, Boolean(args.include_all_probs));
+    }
+
+    case "modsignal_score_video": {
+      if (!args.video_url) throw new Error("`video_url` is required.");
+      const payload = {
+        model: args.model || "safety-fast",
+        task: "video",
+        video_url: args.video_url,
+        policy: args.policy || "balanced_sfw",
+      };
+      if (args.overrides !== undefined) payload.overrides = args.overrides;
+
+      const { data, headers } = await callModSignalApi("POST", "/v1/score", payload, env);
+      return formatScorePayload(data, headers, args.top_n ?? 10, Boolean(args.include_all_probs));
+    }
+
+    case "modsignal_warmup": {
+      const { data } = await callModSignalApi("POST", "/v1/warmup", { model: args.model || "all" }, env);
+      return data;
+    }
+
+    case "modsignal_account_status": {
+      const { data } = await callModSignalApi("GET", "/v1/account/me", undefined, env);
+      const retention =
+        data?.key?.data_retention_mode ?? data?.user?.data_retention_mode ?? data?.data_retention_mode ?? "standard_30d";
+      return {
+        plan: data?.user?.plan ?? data?.plan ?? "free",
+        credits_remaining: data?.key?.credits_remaining ?? data?.user?.credits_remaining ?? data?.credits_remaining ?? 0,
+        rate_limit_rpm: data?.key?.rate_limit_rpm ?? null,
+        data_retention_mode: retention,
+        zero_retention_enabled: retention === "zero_content_retention",
+      };
+    }
+
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+
+export async function handleJsonRpcMessage(msg, env = process.env) {
+  if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") {
+    return {
+      jsonrpc: "2.0",
+      id: msg?.id ?? null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
+
+  const { id, method, params } = msg;
+  const isNotification = id === undefined || id === null;
+
+  if (method === "notifications/initialized" || method === "notifications/cancelled") {
+    return null;
+  }
+
+  if (method === "initialize") {
+    const requested = params?.protocolVersion;
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : "2024-11-05";
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: SERVER_INFO,
+        instructions:
+          "Use modsignal_precheck before AI image/video generation to block cross-modal undress, prompt evasion, and minor red lines before GPU compute. Use modsignal_score_image and modsignal_score_video for finished media screening.",
+      },
+    };
+  }
+
+  if (method === "ping") {
+    return { jsonrpc: "2.0", id, result: {} };
+  }
+
+  if (method === "tools/list") {
+    return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+  }
+
+  if (method === "tools/call") {
+    const toolName = params?.name;
+    const toolArgs = params?.arguments ?? {};
+    try {
+      const result = await executeTool(toolName, toolArgs, env);
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          isError: false,
+        },
+      };
+    } catch (err) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+          isError: true,
+        },
+      };
+    }
+  }
+
+  if (isNotification) return null;
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: `Method not found: ${method}` },
+  };
+}
+
+export function runStdioServer() {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  });
+
+  const send = (obj) => {
+    if (obj !== null && obj !== undefined) {
+      process.stdout.write(JSON.stringify(obj) + "\n");
+    }
+  };
+
+  rl.on("line", async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      send({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error: invalid JSON" },
+      });
+      return;
+    }
+
+    try {
+      const response = await handleJsonRpcMessage(parsed, process.env);
+      send(response);
+    } catch (err) {
+      process.stderr.write(`[modsignal-mcp] unhandled error: ${err instanceof Error ? err.message : String(err)}\n`);
+      if (parsed?.id !== undefined && parsed?.id !== null) {
+        send({
+          jsonrpc: "2.0",
+          id: parsed.id,
+          error: { code: -32603, message: "Internal error" },
+        });
+      }
+    }
+  });
+}
