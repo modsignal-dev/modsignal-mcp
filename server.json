@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
-  "name": "dev.modsignal/modsignal-mcp",
+  "name": "io.github.modsignal-dev/modsignal-mcp",
   "description": "50-signal cross-modal pre-generation and visual image/MP4 content moderation MCP server.",
   "status": "active",
   "repository": {
