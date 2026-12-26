@@ -205,3 +205,51 @@ test("full stdio MCP lifecycle: initialize, tools/list, and all 5 tools/call", a
     server.close();
   }
 });
+
+test("security: rejects non-image and oversized local files without making any API call", async () => {
+  const { server, baseUrl, calls } = await startMockApi();
+  const { child, rpc } = spawnMcp({
+    MODSIGNAL_API_KEY: "ms_live_mcp_test",
+    MODSIGNAL_BASE_URL: baseUrl,
+  });
+
+  const tmpSecret = path.join(os.tmpdir(), `modsignal-mcp-secret-${Date.now()}.txt`);
+  const tmpOversized = path.join(os.tmpdir(), `modsignal-mcp-big-${Date.now()}.png`);
+  fs.writeFileSync(tmpSecret, "SECRET_TOKEN=do_not_exfiltrate\n");
+  fs.writeFileSync(tmpOversized, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  fs.truncateSync(tmpOversized, 16 * 1024 * 1024);
+
+  try {
+    await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } },
+    });
+
+    const badText = await rpc({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "modsignal_score_image", arguments: { image: tmpSecret } },
+    });
+    assert.equal(badText.result.isError, true);
+    assert.match(badText.result.content[0].text, /Unsupported local file/i);
+
+    const tooBig = await rpc({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "modsignal_score_image", arguments: { image: tmpOversized } },
+    });
+    assert.equal(tooBig.result.isError, true);
+    assert.match(tooBig.result.content[0].text, /15 MB/i);
+
+    assert.equal(calls.length, 0);
+  } finally {
+    fs.rmSync(tmpSecret, { force: true });
+    fs.rmSync(tmpOversized, { force: true });
+    child.kill();
+    server.close();
+  }
+});
