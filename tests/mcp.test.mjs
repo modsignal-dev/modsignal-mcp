@@ -245,10 +245,106 @@ test("security: rejects non-image and oversized local files without making any A
     assert.equal(tooBig.result.isError, true);
     assert.match(tooBig.result.content[0].text, /15 MB/i);
 
+    const missingPath = await rpc({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "modsignal_score_image", arguments: { image: "./missing_local_file_xyz.png" } },
+    });
+    assert.equal(missingPath.result.isError, true);
+    assert.match(missingPath.result.content[0].text, /not found/i);
+
     assert.equal(calls.length, 0);
   } finally {
     fs.rmSync(tmpSecret, { force: true });
     fs.rmSync(tmpOversized, { force: true });
+    child.kill();
+    server.close();
+  }
+});
+
+test("protocol fallback, invalid timeout env, 503 retry, and fail-closed on malformed HTTP 200", async () => {
+  let scoreAttempts = 0;
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined;
+    if (body?.prompt === "retry_503") {
+      scoreAttempts += 1;
+      if (scoreAttempts === 1) {
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: "warming" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json", "X-ModSignal-Credits-Charged": "2" });
+      res.end(
+        JSON.stringify({
+          request_id: "req_retry_ok",
+          model: "safety-pro",
+          task: "precheck",
+          schema: "v5",
+          probs: { adult_explicit: 0.01 },
+          decision: { policy: "balanced_sfw", policy_version: "v2", action: "allow", reason_code: "ok" },
+          latency_ms: 30,
+          total_ms: 50,
+        })
+      );
+      return;
+    }
+    if (body?.prompt === "bad_html") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html>proxy</html>");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ request_id: "req_empty", model: "safety-pro" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const { child, rpc } = spawnMcp({
+    MODSIGNAL_API_KEY: "ms_live_mcp_test",
+    MODSIGNAL_API_BASE: baseUrl,
+    MODSIGNAL_TIMEOUT_MS: "invalid_nan",
+    MODSIGNAL_RETRY_BACKOFF_MS: "0",
+  });
+
+  try {
+    const init = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2026-01-01", capabilities: {}, clientInfo: { name: "test", version: "1.0" } },
+    });
+    assert.equal(init.result.protocolVersion, "2025-06-18");
+
+    const retried = await rpc({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "retry_503" } },
+    });
+    assert.equal(retried.result.isError, false);
+    assert.equal(scoreAttempts, 2);
+
+    const badHtml = await rpc({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "bad_html" } },
+    });
+    assert.equal(badHtml.result.isError, true);
+    assert.match(badHtml.result.content[0].text, /invalid JSON/i);
+
+    const missingProbs = await rpc({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "missing_probs" } },
+    });
+    assert.equal(missingProbs.result.isError, true);
+    assert.match(missingProbs.result.content[0].text, /missing probs/i);
+  } finally {
     child.kill();
     server.close();
   }

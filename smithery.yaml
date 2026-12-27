@@ -16,7 +16,7 @@ startCommand:
   commandFunction: |-
     (config) => ({
       command: "npx",
-      args: ["-y", "modsignal-mcp"],
+      args: ["-y", "github:modsignal-dev/modsignal-mcp"],
       env: {
         MODSIGNAL_API_KEY: config.modsignalApiKey,
         ...(config.modsignalBaseUrl ? { MODSIGNAL_BASE_URL: config.modsignalBaseUrl } : {}),

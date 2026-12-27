@@ -3,13 +3,30 @@ import readline from "node:readline";
 
 export const SERVER_INFO = {
   name: "modsignal-mcp",
-  version: "0.1.0",
+  version: "0.1.1",
 };
 
-const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
+const LATEST_PROTOCOL_VERSION = "2025-06-18";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", LATEST_PROTOCOL_VERSION]);
 const DEFAULT_BASE_URL = "https://api.modsignal.dev";
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 75_000;
+const DEFAULT_MAX_RETRIES = 1;
+const DEFAULT_RETRY_BACKOFF_MS = 1_000;
 const MAX_LOCAL_IMAGE_BYTES = 15 * 1024 * 1024;
+
+function sleep(ms) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function looksLikeLocalPath(value) {
+  return (
+    value.startsWith("file://") ||
+    value.startsWith("~/") ||
+    value.includes("\\") ||
+    value.includes(".")
+  );
+}
 
 export const TOOLS = [
   {
@@ -256,7 +273,9 @@ function detectImageMime(bytes) {
 
 function normalizeImageString(value) {
   const s = String(value ?? "").trim();
-  if (!s) return s;
+  if (!s) {
+    throw new Error("Image input string cannot be empty.");
+  }
   if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
     return s;
   }
@@ -284,19 +303,29 @@ function normalizeImageString(value) {
       const buf = fs.readFileSync(s);
       return `data:${mime};base64,${buf.toString("base64")}`;
     }
+    throw new Error(`Expected a local image file, got non-file path: ${s}`);
+  }
+  if (looksLikeLocalPath(s)) {
+    throw new Error(
+      `Local image file not found: ${s}. Pass an existing local image path, public http(s):// URL, data:image/... URI, or raw base64 string.`
+    );
   }
   return s;
 }
 
 function formatScorePayload(data, headers, topN = 10, includeAll = false) {
-  const probs = data.probs || {};
+  if (!data || typeof data !== "object" || !data.probs || typeof data.probs !== "object" || Array.isArray(data.probs) || Object.keys(data.probs).length === 0) {
+    throw new Error("ModSignal API returned malformed score response (missing probs).");
+  }
+  const probs = data.probs;
   const sorted = Object.entries(probs)
+    .filter(([, score]) => typeof score === "number" && Number.isFinite(score))
     .sort((a, b) => b[1] - a[1])
     .slice(0, topN)
     .map(([signal, score]) => ({ signal, score: Number(score.toFixed(4)) }));
 
   const out = {
-    request_id: data.request_id,
+    request_id: headers.get("x-modsignal-request-id") || data.request_id,
     model: data.model,
     task: data.task,
     schema: data.schema,
@@ -321,8 +350,13 @@ export async function callModSignalApi(method, path, body, env = process.env) {
       "Missing MODSIGNAL_API_KEY environment variable. Get a free key (500 credits) at https://modsignal.dev/dashboard/"
     );
   }
-  const baseUrl = (env.MODSIGNAL_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const timeoutMs = Number(env.MODSIGNAL_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
+  const baseUrl = (env.MODSIGNAL_BASE_URL || env.MODSIGNAL_API_BASE || DEFAULT_BASE_URL).trim().replace(/\/+$/, "") || DEFAULT_BASE_URL;
+  const parsedTimeout = Number(env.MODSIGNAL_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : DEFAULT_TIMEOUT_MS;
+  const parsedRetries = env.MODSIGNAL_MAX_RETRIES !== undefined ? Number(env.MODSIGNAL_MAX_RETRIES) : DEFAULT_MAX_RETRIES;
+  const maxRetries = Number.isFinite(parsedRetries) ? Math.max(0, Math.floor(parsedRetries)) : DEFAULT_MAX_RETRIES;
+  const parsedBackoff = env.MODSIGNAL_RETRY_BACKOFF_MS !== undefined ? Number(env.MODSIGNAL_RETRY_BACKOFF_MS) : DEFAULT_RETRY_BACKOFF_MS;
+  const retryBackoffMs = Number.isFinite(parsedBackoff) ? Math.max(0, parsedBackoff) : DEFAULT_RETRY_BACKOFF_MS;
 
   const headers = {
     Accept: "application/json",
@@ -333,31 +367,61 @@ export async function callModSignalApi(method, path, body, env = process.env) {
     headers["Content-Type"] = "application/json";
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(`${baseUrl}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    const text = await resp.text();
-    let parsed = {};
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = { detail: text };
+  const serializedBody = body !== undefined ? JSON.stringify(body) : undefined;
+  let attempt = 0;
+
+  while (true) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: serializedBody,
+        signal: controller.signal,
+      });
+      const text = await resp.text();
+      let parsed = {};
+      let invalidJson = false;
+      if (text) {
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          invalidJson = true;
+          parsed = { detail: text };
+        }
       }
+      if (!resp.ok) {
+        if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxRetries) {
+          attempt += 1;
+          await sleep(retryBackoffMs * attempt);
+          continue;
+        }
+        const detail = parsed?.detail || `HTTP ${resp.status}`;
+        const err = new Error(`ModSignal API error (${resp.status}): ${detail}`);
+        err.noRetry = true;
+        throw err;
+      }
+      if (invalidJson || typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        const err = new Error(`ModSignal API returned invalid JSON (HTTP ${resp.status}).`);
+        err.noRetry = true;
+        throw err;
+      }
+      return { data: parsed, headers: resp.headers };
+    } catch (err) {
+      if (err?.noRetry) throw err;
+      if (attempt < maxRetries) {
+        attempt += 1;
+        await sleep(retryBackoffMs * attempt);
+        continue;
+      }
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new Error(`ModSignal API request timed out after ${timeoutMs}ms.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!resp.ok) {
-      const detail = parsed?.detail || `HTTP ${resp.status}`;
-      throw new Error(`ModSignal API error (${resp.status}): ${detail}`);
-    }
-    return { data: parsed, headers: resp.headers };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -366,6 +430,9 @@ export async function executeTool(name, args = {}, env = process.env) {
     case "modsignal_precheck": {
       if (!args.prompt && !(Array.isArray(args.images) && args.images.length > 0) && !args.ref_video_url) {
         throw new Error("Provide at least one of `prompt`, `images`, or `ref_video_url`.");
+      }
+      if (Array.isArray(args.images) && args.images.length > 6) {
+        throw new Error("modsignal_precheck supports at most 6 reference images.");
       }
       const payload = {
         model: "safety-pro",
@@ -429,7 +496,7 @@ export async function executeTool(name, args = {}, env = process.env) {
         credits_used: data?.credits_used ?? 0,
         rate_limit_per_min: data?.rate_limit_per_min ?? null,
         data_retention_mode: retention,
-        zero_retention_enabled: retention === "zero_content_retention",
+        zero_retention_enabled: retention === "zero_content_retention" || retention === "zero_retention",
       };
     }
 
@@ -456,7 +523,7 @@ export async function handleJsonRpcMessage(msg, env = process.env) {
 
   if (method === "initialize") {
     const requested = params?.protocolVersion;
-    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : "2024-11-05";
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : LATEST_PROTOCOL_VERSION;
     return {
       jsonrpc: "2.0",
       id,
