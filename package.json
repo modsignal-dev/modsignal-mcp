@@ -28,7 +28,7 @@
   "type": "module",
   "main": "./src/server.mjs",
   "bin": {
-    "modsignal-mcp": "./bin/modsignal-mcp.mjs"
+    "modsignal-mcp": "bin/modsignal-mcp.mjs"
   },
   "files": [
     "bin",

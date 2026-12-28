@@ -23,7 +23,7 @@ Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Ze
   "mcpServers": {
     "modsignal": {
       "command": "npx",
-      "args": ["-y", "github:modsignal-dev/modsignal-mcp"],
+      "args": ["-y", "modsignal-mcp"],
       "env": {
         "MODSIGNAL_API_KEY": "ms_live_your_key"
       }
@@ -35,7 +35,7 @@ Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Ze
 ### Claude Code
 
 ```bash
-claude mcp add modsignal -e MODSIGNAL_API_KEY=ms_live_your_key -- npx -y github:modsignal-dev/modsignal-mcp
+claude mcp add modsignal -e MODSIGNAL_API_KEY=ms_live_your_key -- npx -y modsignal-mcp
 ```
 
 ## Glama MCP Listing
@@ -55,8 +55,9 @@ You can inspect `modsignal-mcp` on [Glama](https://glama.ai/mcp/servers/modsigna
 
 - **Live 58-Signal Playground (no signup)**: https://modsignal.dev/playground/
 - **API Docs**: https://modsignal.dev/docs/
+- **npm Package**: https://www.npmjs.com/package/modsignal-mcp
 - **Glama Listing**: https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp
-- **JavaScript / TypeScript SDK**: https://github.com/modsignal-dev/modsignal-js
+- **JavaScript / TypeScript SDK (npm)**: https://www.npmjs.com/package/modsignal · https://github.com/modsignal-dev/modsignal-js
 - **Python SDK**: https://pypi.org/project/modsignal/
 - **ComfyUI Guard Nodes**: https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard
 

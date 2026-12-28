@@ -12,7 +12,7 @@ if (args.includes("--help") || args.includes("-h")) {
       `${SERVER_INFO.name} v${SERVER_INFO.version} — Official MCP server for ModSignal`,
       "",
       "Usage:",
-      "  MODSIGNAL_API_KEY=ms_live_... npx -y github:modsignal-dev/modsignal-mcp",
+      "  MODSIGNAL_API_KEY=ms_live_... npx -y modsignal-mcp",
       "",
       "Environment variables:",
       "  MODSIGNAL_API_KEY   Required. API key from https://modsignal.dev/dashboard/",
