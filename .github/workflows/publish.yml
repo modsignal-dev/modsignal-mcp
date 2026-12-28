@@ -1,0 +1,52 @@
+name: Publish ModSignal MCP Server (npm + MCP Registry)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: "Also publish package to npm (leave unchecked if this version is already on npm)"
+        type: boolean
+        default: false
+
+jobs:
+  publish-npm:
+    if: github.event_name == 'release' || inputs.publish_npm == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run stdio MCP end-to-end tests
+        run: npm test
+      - name: Publish to npm via Trusted Publishing (OIDC)
+        run: npm publish --provenance --access public
+
+  publish-mcp-registry:
+    needs: [publish-npm]
+    if: ${{ always() && (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.46
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official mcp-publisher
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+          chmod +x ./mcp-publisher
+      - name: Wait for npm package propagation
+        run: ./mcp-publisher wait-for-npm --timeout 5m
+      - name: Login to Official MCP Registry via GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+      - name: Publish server.json to Official MCP Registry
+        run: ./mcp-publisher publish --skip-existing
