@@ -1,8 +1,8 @@
 {
   "name": "modsignal-mcp",
   "mcpName": "io.github.modsignal-dev/modsignal-mcp",
-  "version": "0.1.1",
-  "description": "Official zero-dependency MCP server for ModSignal — 50-signal cross-modal pre-generation & visual content safety tools for AI agents, Claude Code, Cursor, and Windsurf.",
+  "version": "0.1.2",
+  "description": "Official zero-dependency MCP server for ModSignal — 58-signal cross-modal pre-generation & visual content safety tools for AI agents, Claude Code, Cursor, and Windsurf.",
   "keywords": [
     "mcp",
     "model-context-protocol",

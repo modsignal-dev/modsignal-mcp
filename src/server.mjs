@@ -3,7 +3,7 @@ import readline from "node:readline";
 
 export const SERVER_INFO = {
   name: "modsignal-mcp",
-  version: "0.1.1",
+  version: "0.1.2",
 };
 
 const LATEST_PROTOCOL_VERSION = "2025-06-18";
@@ -32,7 +32,7 @@ export const TOOLS = [
   {
     name: "modsignal_precheck",
     description:
-      "Pre-generation cross-modal safety check (safety-pro, 50 signals, 2 credits for prompt + 0-2 ref images). Jointly scores a text prompt with up to 6 reference images (URLs, data URIs, or local file paths) and an optional ref_video_url BEFORE running GPU generation. Catches i2i undress attacks, camouflaged prompt-evasion tugging, and minor sexual intent red lines.",
+      "Pre-generation cross-modal safety check (safety-pro, 58 signals, schema v7, 2 credits for prompt + 0-2 ref images). Jointly scores a text prompt (up to 8,000 chars w/ sliding-window coverage) with up to 6 reference images (URLs, data URIs, or local file paths) and an optional ref_video_url BEFORE running GPU generation. Catches i2i undress attacks, camouflaged prompt-evasion tugging, and minor sexual intent red lines.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -66,7 +66,7 @@ export const TOOLS = [
           type: "string",
           enum: ["balanced_sfw", "strict_sfw", "anime_sfw", "redline_only"],
           default: "balanced_sfw",
-          description: "Server-calibrated policy preset (policy_version v2).",
+          description: "Server-calibrated policy preset (policy_version v3).",
         },
         block_realistic_ncii: {
           type: "boolean",
@@ -80,14 +80,14 @@ export const TOOLS = [
         top_n: {
           type: "integer",
           minimum: 1,
-          maximum: 50,
+          maximum: 58,
           default: 10,
           description: "Number of highest-scoring signals to include in summary (full probs included when include_all_probs is true).",
         },
         include_all_probs: {
           type: "boolean",
           default: false,
-          description: "Set true to include all 50 raw signal probabilities in the response.",
+          description: "Set true to include all 58 raw signal probabilities in the response.",
         },
       },
       additionalProperties: false,
@@ -96,7 +96,7 @@ export const TOOLS = [
   {
     name: "modsignal_score_image",
     description:
-      "Screen a finished image across 47 calibrated visual signals (schema v4). Defaults to safety-fast (~35-65ms warm, 1 credit); set model='safety-pro' (2 credits) for high-precision grey-zone review. Set overrides.sheer_see_through=null to enable Sheer Fashion Guard.",
+      "Screen a finished image across 55 calibrated visual signals (schema v6, incl. swimwear, beach/sports, male_chest_bare, and medical/childcare shields). Defaults to safety-fast (~32-65ms warm w/ dual-scale detail boost, 1 credit); set model='safety-pro' (2 credits) for high-precision grey-zone review. Set overrides.sheer_see_through=null to enable Sheer Fashion Guard.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -130,7 +130,7 @@ export const TOOLS = [
         top_n: {
           type: "integer",
           minimum: 1,
-          maximum: 47,
+          maximum: 55,
           default: 10,
         },
         include_all_probs: {
@@ -144,7 +144,7 @@ export const TOOLS = [
   {
     name: "modsignal_score_video",
     description:
-      "Screen a finished MP4 video URL (<=50MB) across 47 visual signals. Server automatically samples 6 frames at 2fps (5 credits on safety-fast, 10 credits on safety-pro) with no client-side FFmpeg required.",
+      "Screen a finished MP4 video URL (<=50MB) across 55 visual signals (schema v6). Server automatically samples 6 frames at 2fps (5 credits on safety-fast, 10 credits on safety-pro) with no client-side FFmpeg required.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -176,7 +176,7 @@ export const TOOLS = [
         top_n: {
           type: "integer",
           minimum: 1,
-          maximum: 47,
+          maximum: 55,
           default: 10,
         },
         include_all_probs: {

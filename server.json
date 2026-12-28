@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "io.github.modsignal-dev/modsignal-mcp",
-  "description": "50-signal cross-modal pre-generation and visual image/MP4 content moderation MCP server.",
+  "description": "58-signal cross-modal pre-generation and visual image/MP4 content moderation MCP server.",
   "status": "active",
   "repository": {
     "url": "https://github.com/modsignal-dev/modsignal-mcp",
     "source": "github"
   },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "modsignal-mcp",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "transport": {
         "type": "stdio"
       },

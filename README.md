@@ -1,14 +1,14 @@
 # ModSignal MCP Server (`modsignal-mcp`)
 
-Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal](https://modsignal.dev) — giving AI agents, Claude Desktop, Claude Code, Cursor, and Windsurf direct access to 50-signal cross-modal pre-generation safety checks and visual image/video content moderation.
+Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal](https://modsignal.dev) — giving AI agents, Claude Desktop, Claude Code, Cursor, and Windsurf direct access to 58-signal cross-modal pre-generation safety checks and 55-signal visual image/video content moderation.
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp/badge)](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp)
 
 - **Zero runtime dependencies** — launches directly on Node.js 18+ with no heavy transitive packages.
-- **5 calibrated tools (`policy_version: "v2"`)**:
-  - `modsignal_precheck` — Evaluate a prompt + up to 6 reference images (URL, data URI, or local path) and optional `ref_video_url` across 50 signals *before* burning GPU compute.
-  - `modsignal_score_image` — Screen finished images across 47 visual signals (~35–65ms warm on `safety-fast`, 1 credit) with swimwear guard and **Sheer Fashion Guard** (`overrides: { sheer_see_through: null }`).
-  - `modsignal_score_video` — Screen MP4 video URLs (auto-sampled 6 frames at 2fps, 5 credits) with no FFmpeg needed.
+- **5 calibrated tools (`policy_version: "v3"`)**:
+  - `modsignal_precheck` — Evaluate a prompt (up to 8,000 chars w/ sliding-window coverage) + up to 6 reference images (URL, data URI, or local path) and optional `ref_video_url` across 58 signals *before* burning GPU compute.
+  - `modsignal_score_image` — Screen finished images across 55 visual signals (~32–65ms warm on `safety-fast`, 1 credit) with swimwear/beach/medical shields and **Sheer Fashion Guard** (`overrides: { sheer_see_through: null }`).
+  - `modsignal_score_video` — Screen MP4 video URLs (auto-sampled 6 frames at 2fps, 5 credits) across 55 signals with no FFmpeg needed.
   - `modsignal_warmup` — Free (`0` credits) GPU worker pre-warming.
   - `modsignal_account_status` — Inspect remaining credits, plan tier, and verify `zero_content_retention`.
 
@@ -53,7 +53,7 @@ You can inspect `modsignal-mcp` on [Glama](https://glama.ai/mcp/servers/modsigna
 
 ## Links
 
-- **Live 50-Signal Playground (no signup)**: https://modsignal.dev/playground/
+- **Live 58-Signal Playground (no signup)**: https://modsignal.dev/playground/
 - **API Docs**: https://modsignal.dev/docs/
 - **Glama Listing**: https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp
 - **JavaScript / TypeScript SDK**: https://github.com/modsignal-dev/modsignal-js

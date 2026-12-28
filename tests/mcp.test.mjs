@@ -143,6 +143,10 @@ test("full stdio MCP lifecycle: initialize, tools/list, and all 5 tools/call", a
 
     const list = await rpc({ jsonrpc: "2.0", id: 3, method: "tools/list" });
     assert.equal(list.result.tools.length, 5);
+    const byName = Object.fromEntries(list.result.tools.map((t) => [t.name, t]));
+    assert.equal(byName.modsignal_precheck.inputSchema.properties.top_n.maximum, 58);
+    assert.equal(byName.modsignal_score_image.inputSchema.properties.top_n.maximum, 55);
+    assert.equal(byName.modsignal_score_video.inputSchema.properties.top_n.maximum, 55);
 
     const pre = await rpc({
       jsonrpc: "2.0",
