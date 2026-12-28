@@ -1,8 +1,9 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.modsignal-dev/modsignal-mcp",
+  "title": "ModSignal Content Safety",
   "description": "58-signal cross-modal pre-generation and visual image/MP4 content moderation MCP server.",
-  "status": "active",
+  "websiteUrl": "https://modsignal.dev",
   "repository": {
     "url": "https://github.com/modsignal-dev/modsignal-mcp",
     "source": "github"
@@ -21,6 +22,7 @@
           "name": "MODSIGNAL_API_KEY",
           "description": "ModSignal API key from https://modsignal.dev/dashboard/",
           "isRequired": true,
+          "format": "string",
           "isSecret": true
         }
       ]
