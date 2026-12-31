@@ -386,6 +386,27 @@ test("omits empty ref_video_url & whitespace prompt, and resolves file:// local 
     assert.equal(okRes.result.isError, false);
     assert.equal("ref_video_url" in calls[0].body, false, "Empty ref_video_url must NOT be forwarded");
     assert.ok(calls[0].body.images[0].startsWith("data:image/png;base64,"));
+
+    // Non-array images MUST fail closed with isError: true (no silent drop!)
+    const nonArrayImgs = await rpc({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "edit", images: "https://example.com/a.jpg" } },
+    });
+    assert.equal(nonArrayImgs.result.isError, true);
+    assert.match(nonArrayImgs.result.content[0].text, /must be an array/i);
+    assert.equal(calls.length, 1, "Non-array images must fail before calling API");
+
+    // Negative top_n clamped to >= 1 instead of JS slice(0, -1)
+    const clampedTopN = await rpc({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "safe", top_n: -1 } },
+    });
+    assert.equal(clampedTopN.result.isError, false);
+    assert.equal(JSON.parse(clampedTopN.result.content[0].text).top_signals.length, 1);
   } finally {
     fs.rmSync(tmpPng, { force: true });
     child.kill();

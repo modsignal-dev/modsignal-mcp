@@ -293,7 +293,8 @@ function normalizeImageString(value) {
   if (!s) {
     throw new Error("Image input string cannot be empty.");
   }
-  if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
+  const lower = s.toLowerCase();
+  if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("data:")) {
     return s;
   }
   if (s.length <= 4096) {
@@ -338,10 +339,14 @@ function formatScorePayload(data, headers, topN = 10, includeAll = false) {
     throw new Error("ModSignal API returned malformed score response (missing probs).");
   }
   const probs = data.probs;
+  const parsedTopN = Number(topN);
+  const limit = Number.isFinite(parsedTopN)
+    ? Math.max(1, Math.min(58, Math.floor(parsedTopN)))
+    : 10;
   const sorted = Object.entries(probs)
     .filter(([, score]) => typeof score === "number" && Number.isFinite(score))
     .sort((a, b) => b[1] - a[1])
-    .slice(0, topN)
+    .slice(0, limit)
     .map(([signal, score]) => ({ signal, score: Number(score.toFixed(4)) }));
 
   const out = {
@@ -432,13 +437,14 @@ export async function callModSignalApi(method, path, body, env = process.env) {
       return { data: parsed, headers: resp.headers };
     } catch (err) {
       if (err?.noRetry) throw err;
+      // Never retry client-side AbortError timeouts (prevents 150s stalls and 2x billing when timeoutMs < 65s)
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new Error(`ModSignal API request timed out after ${timeoutMs}ms.`);
+      }
       if (attempt < maxRetries) {
         attempt += 1;
         await sleep(retryBackoffMs * attempt);
         continue;
-      }
-      if (err instanceof Error && err.name === "AbortError") {
-        throw new Error(`ModSignal API request timed out after ${timeoutMs}ms.`);
       }
       throw err;
     } finally {
@@ -450,6 +456,15 @@ export async function callModSignalApi(method, path, body, env = process.env) {
 export async function executeTool(name, args = {}, env = process.env) {
   switch (name) {
     case "modsignal_precheck": {
+      if (args.images !== undefined && args.images !== null && !Array.isArray(args.images)) {
+        throw new Error("`images` must be an array of strings (URLs, data URIs, or local file paths).");
+      }
+      if (args.prompt !== undefined && args.prompt !== null && typeof args.prompt !== "string") {
+        throw new Error("`prompt` must be a string.");
+      }
+      if (args.ref_video_url !== undefined && args.ref_video_url !== null && typeof args.ref_video_url !== "string") {
+        throw new Error("`ref_video_url` must be a string.");
+      }
       const cleanedPrompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
       const cleanedRefVideo = typeof args.ref_video_url === "string" ? args.ref_video_url.trim() : "";
       const hasImages = Array.isArray(args.images) && args.images.length > 0;
@@ -541,7 +556,7 @@ export async function handleJsonRpcMessage(msg, env = process.env) {
   }
 
   const { id, method, params } = msg;
-  const isNotification = id === undefined || id === null;
+  const isNotification = !Object.prototype.hasOwnProperty.call(msg, "id");
 
   if (method === "notifications/initialized" || method === "notifications/cancelled") {
     return null;
@@ -550,23 +565,25 @@ export async function handleJsonRpcMessage(msg, env = process.env) {
   if (method === "initialize") {
     const requested = params?.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : LATEST_PROTOCOL_VERSION;
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: {
-        protocolVersion,
-        capabilities: {
-          tools: { listChanged: false },
-        },
-        serverInfo: SERVER_INFO,
-        instructions:
-          "Use modsignal_precheck before AI image/video generation to block cross-modal undress, prompt evasion, and minor red lines before GPU compute. Use modsignal_score_image and modsignal_score_video for finished media screening.",
-      },
-    };
+    return isNotification
+      ? null
+      : {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion,
+            capabilities: {
+              tools: { listChanged: false },
+            },
+            serverInfo: SERVER_INFO,
+            instructions:
+              "Use modsignal_precheck before AI image/video generation to block cross-modal undress, prompt evasion, and minor red lines before GPU compute. Use modsignal_score_image and modsignal_score_video for finished media screening.",
+          },
+        };
   }
 
   if (method === "ping") {
-    return { jsonrpc: "2.0", id, result: {} };
+    return isNotification ? null : { jsonrpc: "2.0", id, result: {} };
   }
 
   if (method === "tools/list") {
