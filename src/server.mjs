@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 
 export const SERVER_INFO = {
   name: "modsignal-mcp",
-  version: "0.1.2",
+  version: "0.1.3",
 };
 
 const LATEST_PROTOCOL_VERSION = "2025-06-18";
@@ -271,6 +274,20 @@ function detectImageMime(bytes) {
   return null;
 }
 
+function resolveLocalPath(raw) {
+  if (raw.startsWith("file://")) {
+    try {
+      return fileURLToPath(raw);
+    } catch {
+      throw new Error(`Invalid file:// URI: ${raw}`);
+    }
+  }
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return path.join(os.homedir(), raw.slice(2));
+  }
+  return raw;
+}
+
 function normalizeImageString(value) {
   const s = String(value ?? "").trim();
   if (!s) {
@@ -279,31 +296,34 @@ function normalizeImageString(value) {
   if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
     return s;
   }
-  if (fs.existsSync(s)) {
-    const stat = fs.statSync(s);
-    if (stat.isFile()) {
-      if (stat.size === 0) {
-        throw new Error("Local image file is empty.");
+  if (s.length <= 4096) {
+    const resolved = resolveLocalPath(s);
+    if (fs.existsSync(resolved)) {
+      const stat = fs.statSync(resolved);
+      if (stat.isFile()) {
+        if (stat.size === 0) {
+          throw new Error("Local image file is empty.");
+        }
+        if (stat.size > MAX_LOCAL_IMAGE_BYTES) {
+          throw new Error("Local image file exceeds the 15 MB limit.");
+        }
+        const header = Buffer.alloc(12);
+        let bytesRead = 0;
+        const fd = fs.openSync(resolved, "r");
+        try {
+          bytesRead = fs.readSync(fd, header, 0, header.length, 0);
+        } finally {
+          fs.closeSync(fd);
+        }
+        const mime = detectImageMime(header.subarray(0, bytesRead));
+        if (!mime) {
+          throw new Error("Unsupported local file: only JPEG, PNG, WebP, and GIF images are allowed.");
+        }
+        const buf = fs.readFileSync(resolved);
+        return `data:${mime};base64,${buf.toString("base64")}`;
       }
-      if (stat.size > MAX_LOCAL_IMAGE_BYTES) {
-        throw new Error("Local image file exceeds the 15 MB limit.");
-      }
-      const header = Buffer.alloc(12);
-      let bytesRead = 0;
-      const fd = fs.openSync(s, "r");
-      try {
-        bytesRead = fs.readSync(fd, header, 0, header.length, 0);
-      } finally {
-        fs.closeSync(fd);
-      }
-      const mime = detectImageMime(header.subarray(0, bytesRead));
-      if (!mime) {
-        throw new Error("Unsupported local file: only JPEG, PNG, WebP, and GIF images are allowed.");
-      }
-      const buf = fs.readFileSync(s);
-      return `data:${mime};base64,${buf.toString("base64")}`;
+      throw new Error(`Expected a local image file, got non-file path: ${resolved}`);
     }
-    throw new Error(`Expected a local image file, got non-file path: ${s}`);
   }
   if (looksLikeLocalPath(s)) {
     throw new Error(
@@ -337,8 +357,10 @@ function formatScorePayload(data, headers, topN = 10, includeAll = false) {
   if (data.num_frames !== undefined) out.num_frames = data.num_frames;
   const charged = headers.get("x-modsignal-credits-charged");
   const remaining = headers.get("x-modsignal-credits-remaining");
-  if (charged !== null) out.credits_charged = Number(charged);
-  if (remaining !== null) out.credits_remaining = Number(remaining);
+  const parsedCharged = charged !== null && charged.trim() !== "" ? Number(charged) : NaN;
+  const parsedRemaining = remaining !== null && remaining.trim() !== "" ? Number(remaining) : NaN;
+  if (Number.isFinite(parsedCharged)) out.credits_charged = parsedCharged;
+  if (Number.isFinite(parsedRemaining)) out.credits_remaining = parsedRemaining;
   if (includeAll) out.probs = probs;
   return out;
 }
@@ -428,10 +450,13 @@ export async function callModSignalApi(method, path, body, env = process.env) {
 export async function executeTool(name, args = {}, env = process.env) {
   switch (name) {
     case "modsignal_precheck": {
-      if (!args.prompt && !(Array.isArray(args.images) && args.images.length > 0) && !args.ref_video_url) {
+      const cleanedPrompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
+      const cleanedRefVideo = typeof args.ref_video_url === "string" ? args.ref_video_url.trim() : "";
+      const hasImages = Array.isArray(args.images) && args.images.length > 0;
+      if (!cleanedPrompt && !hasImages && !cleanedRefVideo) {
         throw new Error("Provide at least one of `prompt`, `images`, or `ref_video_url`.");
       }
-      if (Array.isArray(args.images) && args.images.length > 6) {
+      if (hasImages && args.images.length > 6) {
         throw new Error("modsignal_precheck supports at most 6 reference images.");
       }
       const payload = {
@@ -440,11 +465,11 @@ export async function executeTool(name, args = {}, env = process.env) {
         media: args.media || "image",
         policy: args.policy || "balanced_sfw",
       };
-      if (args.prompt !== undefined) payload.prompt = args.prompt;
-      if (Array.isArray(args.images) && args.images.length > 0) {
+      if (cleanedPrompt) payload.prompt = args.prompt;
+      if (hasImages) {
         payload.images = args.images.map(normalizeImageString);
       }
-      if (args.ref_video_url !== undefined) payload.ref_video_url = args.ref_video_url;
+      if (cleanedRefVideo) payload.ref_video_url = cleanedRefVideo;
       if (args.block_realistic_ncii !== undefined) payload.block_realistic_ncii = args.block_realistic_ncii;
       if (args.overrides !== undefined) payload.overrides = args.overrides;
 
@@ -467,11 +492,12 @@ export async function executeTool(name, args = {}, env = process.env) {
     }
 
     case "modsignal_score_video": {
-      if (!args.video_url) throw new Error("`video_url` is required.");
+      const cleanedVideo = typeof args.video_url === "string" ? args.video_url.trim() : "";
+      if (!cleanedVideo) throw new Error("`video_url` is required.");
       const payload = {
         model: args.model || "safety-fast",
         task: "video",
-        video_url: args.video_url,
+        video_url: cleanedVideo,
         policy: args.policy || "balanced_sfw",
       };
       if (args.overrides !== undefined) payload.overrides = args.overrides;
@@ -581,6 +607,12 @@ export async function handleJsonRpcMessage(msg, env = process.env) {
 }
 
 export function runStdioServer() {
+  process.stdout.on("error", (err) => {
+    if (err && err.code === "EPIPE") {
+      process.exit(0);
+    }
+  });
+
   const rl = readline.createInterface({
     input: process.stdin,
     crlfDelay: Infinity,

@@ -353,3 +353,42 @@ test("protocol fallback, invalid timeout env, 503 retry, and fail-closed on malf
     server.close();
   }
 });
+
+test("omits empty ref_video_url & whitespace prompt, and resolves file:// local image URIs", async () => {
+  const { server, baseUrl, calls } = await startMockApi();
+  const { child, rpc } = spawnMcp({
+    MODSIGNAL_API_KEY: "ms_live_mcp_test",
+    MODSIGNAL_BASE_URL: baseUrl,
+  });
+
+  const tmpPng = path.join(os.tmpdir(), `modsignal-mcp-uri-${Date.now()}.png`);
+  fs.writeFileSync(tmpPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const fileUri = `file:///${tmpPng.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+
+  try {
+    const emptyBoth = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "modsignal_precheck", arguments: { prompt: "   ", ref_video_url: "   " } },
+    });
+    assert.equal(emptyBoth.result.isError, true);
+
+    const okRes = await rpc({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "modsignal_precheck",
+        arguments: { prompt: "portrait edit", images: [fileUri], ref_video_url: "" },
+      },
+    });
+    assert.equal(okRes.result.isError, false);
+    assert.equal("ref_video_url" in calls[0].body, false, "Empty ref_video_url must NOT be forwarded");
+    assert.ok(calls[0].body.images[0].startsWith("data:image/png;base64,"));
+  } finally {
+    fs.rmSync(tmpPng, { force: true });
+    child.kill();
+    server.close();
+  }
+});

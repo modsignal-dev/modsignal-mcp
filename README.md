@@ -1,6 +1,6 @@
 # ModSignal MCP Server (`modsignal-mcp`)
 
-Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal](https://modsignal.dev) — giving AI agents, Claude Desktop, Claude Code, Cursor, and Windsurf direct access to 58-signal cross-modal pre-generation safety checks and 55-signal visual image/video content moderation.
+Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal](https://modsignal.dev/?ref=npm-mcp) — giving AI agents, Claude Desktop, Claude Code, Cursor, and Windsurf direct access to 58-signal cross-modal pre-generation safety checks and 55-signal visual image/video content moderation.
 
 [![Glama MCP Server](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp/badge)](https://glama.ai/mcp/servers/modsignal-dev/modsignal-mcp)
 
@@ -14,7 +14,7 @@ Official **zero-dependency** Model Context Protocol (MCP) server for [ModSignal]
 
 ## Quick Setup
 
-Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Zero Content Retention on paid packs) at [modsignal.dev/dashboard](https://modsignal.dev/dashboard/).
+Get a free API key (**500 sandbox credits**, pay-as-you-go from $19 with free Zero Content Retention on paid packs) at [modsignal.dev/dashboard](https://modsignal.dev/dashboard/?ref=npm-mcp).
 
 ### Claude Desktop / Cursor / Windsurf (`mcpServers`)
 
